@@ -153,11 +153,14 @@ class HongguoScraper:
             "keyword": keyword,
             "page": str(page),
         }
+        print(f"[hongguo] 请求 {search_type} '{keyword}' page={page} ...", flush=True)
         try:
-            resp = self.session.get(self.base_url, params=params, timeout=15)
+            resp = self.session.get(self.base_url, params=params, timeout=(10, 20))
             resp.raise_for_status()
             data = resp.json()
             if data.get("code") == 200 and isinstance(data.get("data"), list):
+                count = len(data["data"])
+                print(f"[hongguo]   -> {count} 条", flush=True)
                 return data["data"]
             else:
                 print(f"[hongguo] {search_type} '{keyword}' 返回非200: code={data.get('code')}, msg={data.get('msg')}")
