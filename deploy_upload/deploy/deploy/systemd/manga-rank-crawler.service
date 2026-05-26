@@ -1,0 +1,22 @@
+[Unit]
+Description=漫剧排行榜 - Python 爬虫服务
+After=network.target mysql.service
+Wants=mysql.service
+
+[Service]
+Type=oneshot
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/manga-rank/crawler
+Environment=PATH=/opt/manga-rank/crawler/venv/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/manga-rank/crawler/venv/bin/python /opt/manga-rank/crawler/main.py
+StandardOutput=append:/var/log/manga-rank/crawler/crawler.log
+StandardError=append:/var/log/manga-rank/crawler/crawler.log
+
+# 安全设置
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/manga-rank/data /var/log/manga-rank/crawler
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,19 @@
+component: website
+name: manga-rank-web
+app: manga-rank
+
+inputs:
+  src:
+    src: ../frontend
+    hook: npm install && npm run build
+    dist: ./out
+  region: ap-guangzhou
+  bucket: manga-rank-web
+  protocol: https
+  cdn:
+    area: mainland
+    autoRefresh: true
+    forceRedirect:
+      switch: on
+      redirectType: https
+      redirectStatusCode: 301

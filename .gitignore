@@ -1,0 +1,32 @@
+# Node
+node_modules/
+dist/
+.next/
+out/
+*.log
+
+# Cache
+.cover-cache/
+.cover-cache
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Env
+.env
+.env.local
+.env.*.local
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+
+# Serverless
+.serverless/

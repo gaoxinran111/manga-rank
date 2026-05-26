@@ -1,0 +1,116 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-page: #f5f7fa;
+  --bg-card: #ffffff;
+  --bg-card-alt: #f8fafc;
+  --bg-sidebar: #1a2332;
+  --bg-header: rgba(255, 255, 255, 0.98);
+  --bg-table-head: #f2f4f7;
+  --bg-hover: #eef6ff;
+  --bg-input: #ffffff;
+  --text-primary: #1f2937;
+  --text-secondary: #6b7280;
+  --text-muted: #9ca3af;
+  --text-sidebar: #cbd5e1;
+  --border-color: #e5e7eb;
+  --border-light: #f1f5f9;
+  --accent: #3b82f6;
+  --accent-light: #eff6ff;
+  --accent-text: #1d4ed8;
+  --success: #10b981;
+  --danger: #ef4444;
+  --warning: #f59e0b;
+  --shadow-card: 0 1px 3px rgba(0,0,0,0.06);
+}
+
+.dark {
+  --bg-page: #070d1a;
+  --bg-card: #0c1527;
+  --bg-card-alt: #0f1a2e;
+  --bg-sidebar: #060c18;
+  --bg-header: rgba(7, 13, 26, 0.98);
+  --bg-table-head: #0a1222;
+  --bg-hover: #111d35;
+  --bg-input: #0a1222;
+  --text-primary: #e2e8f0;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --text-sidebar: #94a3b8;
+  --border-color: #1e3a5f;
+  --border-light: #152238;
+  --accent: #38bdf8;
+  --accent-light: #0c2d48;
+  --accent-text: #7dd3fc;
+  --success: #34d399;
+  --danger: #f87171;
+  --warning: #fbbf24;
+  --shadow-card: 0 0 12px rgba(56,189,248,0.06);
+}
+
+html,
+body {
+  background: var(--bg-page);
+  color: var(--text-primary);
+  font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
+  overflow-x: hidden;
+}
+
+body {
+  margin: 0;
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-color);
+  border-radius: 3px;
+}
+
+@layer components {
+  .control {
+    @apply h-8 w-full rounded border px-3 text-xs outline-none transition;
+    background: var(--bg-input);
+    border-color: var(--border-color);
+    color: var(--text-primary);
+  }
+  .control::placeholder {
+    color: var(--text-muted);
+  }
+  .control:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.1);
+  }
+  .dark .control:focus {
+    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.15);
+  }
+}
+
+/* Dark mode glow effects */
+.dark .glow-border {
+  border-color: #1e3a5f;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.08), inset 0 0 8px rgba(56, 189, 248, 0.03);
+}
+.dark .glow-card {
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.05);
+}
+
+/* Sidebar circuit pattern for dark mode */
+.dark .sidebar-pattern::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: linear-gradient(to bottom, transparent, #38bdf8 20%, #38bdf8 40%, transparent 50%, #38bdf8 60%, #38bdf8 80%, transparent);
+  opacity: 0.3;
+}

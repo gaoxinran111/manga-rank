@@ -1,0 +1,14 @@
+[Unit]
+Description=漫剧排行榜 - Python 爬虫定时任务
+Requires=manga-rank-crawler.service
+
+[Timer]
+# 每小时执行一次爬虫任务
+OnCalendar=hourly
+# 如果错过执行时间,立即执行
+Persistent=true
+# 随机延迟最多5分钟,避免整点压力
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

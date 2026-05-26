@@ -1,0 +1,686 @@
+# 漫剧榜单系统 — 红果 + 腾讯云方案
+
+## 一、确认技术栈
+
+| 层级 | 方案 |
+|------|------|
+| 数据源 | 红果短剧（主力） |
+| 前端 | Next.js + Tailwind，部署到腾讯云 COS + CDN |
+| 后端 | Node.js (Express)，部署到腾讯云函数 SCF |
+| 数据库 | 腾讯云 TDSQL-C (MySQL兼容) 或 CynosDB |
+| 爬虫 | Python，腾讯云定时触发器 (SCF) 每日执行 |
+| 对象存储 | 腾讯云 COS（存封面图缓存） |
+
+## 二、项目目录结构
+
+```
+manga-rank/
+├── crawler/                  # 爬虫模块
+│   ├── scrapers/
+│   │   └── hongguo.py       # 红果短剧爬虫
+│   ├── processor.py          # 数据清洗 & 分类
+│   ├── db.py                 # 数据库写入
+│   ├── main.py               # 入口
+│   └── requirements.txt
+├── backend/                  # API 服务
+│   ├── src/
+│   │   ├── routes/
+│   │   │   ├── rankings.ts
+│   │   │   ├── works.ts
+│   │   │   └── tags.ts
+│   │   ├── services/
+│   │   │   ├── rankCalculator.ts
+│   │   │   └── trendAnalyzer.ts
+│   │   ├── db/
+│   │   │   └── schema.sql
+│   │   └── index.ts
+│   ├── package.json
+│   └── tsconfig.json
+├── frontend/                 # 前端
+│   ├── app/
+│   │   ├── page.tsx          # 首页（榜单+趋势）
+│   │   ├── layout.tsx
+│   │   └── work/[id]/page.tsx
+│   ├── components/
+│   │   ├── RankCard.tsx
+│   │   ├── TrendChart.tsx
+│   │   ├── FilterBar.tsx
+│   │   ├── CategoryTabs.tsx
+│   │   └── TagChip.tsx
+│   ├── tailwind.config.ts
+│   └── package.json
+├── deploy/                   # 腾讯云部署配置
+│   ├── serverless.yml
+│   └── cos-config.json
+└── README.md
+```
+
+## 三、红果短剧爬虫
+
+```python
+# crawler/scrapers/hongguo.py
+import requests
+import time
+import hashlib
+from typing import List
+from dataclasses import dataclass, field
+
+@dataclass
+class WorkData:
+    title: str
+    cover_url: str
+    source_id: str          # 红果平台内部ID
+    category: str           # real / 2d / 3d
+    tags: List[str] = field(default_factory=list)
+    play_count: int = 0
+    like_count: int = 0
+    episode_count: int = 0
+    update_status: str = "" # 连载中 / 已完结
+
+class HongguoScraper:
+    """红果短剧数据抓取"""
+
+    BASE_URL = "https://api.hongguo.xxx"  # 实际接口需抓包获取
+  
+    def __init__(self):
+        self.session = requests.Session()
+        self.session.headers.update({
+            "User-Agent": "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36",
+            "Accept": "application/json",
+        })
+
+    def scrape_rankings(self) -> List[WorkData]:
+        """抓取红果热门榜/飙升榜"""
+        results = []
+      
+        # 红果通常有多个榜单入口
+        endpoints = [
+            "/api/rank/hot",        # 热门榜
+            "/api/rank/trending",   # 飙升榜
+            "/api/rank/new",        # 新剧榜
+        ]
+      
+        for endpoint in endpoints:
+            try:
+                resp = self._request(endpoint, params={
+                    "page": 1,
+                    "page_size": 50,
+                })
+                if resp and resp.get("data"):
+                    for item in resp["data"]["list"]:
+                        work = self._parse_item(item)
+                        if work:
+                            results.append(work)
+                time.sleep(2)  # 礼貌爬取
+            except Exception as e:
+                print(f"[红果] {endpoint} 抓取失败: {e}")
+      
+        # 去重
+        seen = set()
+        unique = []
+        for w in results:
+            if w.source_id not in seen:
+                seen.add(w.source_id)
+                unique.append(w)
+      
+        return unique
+
+    def _request(self, endpoint: str, params: dict = None) -> dict:
+        """带签名的请求（红果可能有签名校验）"""
+        params = params or {}
+        params["ts"] = int(time.time())
+        params["sign"] = self._generate_sign(params)
+      
+        resp = self.session.get(
+            f"{self.BASE_URL}{endpoint}",
+            params=params,
+            timeout=10
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def _parse_item(self, item: dict) -> WorkData:
+        """解析单条数据，自动判断分类"""
+        title = item.get("title", "")
+        tags_raw = item.get("tags", [])
+      
+        # 自动分类逻辑
+        category = self._detect_category(item)
+      
+        return WorkData(
+            title=title,
+            cover_url=item.get("cover", ""),
+            source_id=str(item.get("id", "")),
+            category=category,
+            tags=[t.get("name", "") for t in tags_raw if t.get("name")],
+            play_count=item.get("play_count", 0),
+            like_count=item.get("like_count", 0),
+            episode_count=item.get("episode_count", 0),
+            update_status="连载中" if item.get("is_serial") else "已完结",
+        )
+
+    def _detect_category(self, item: dict) -> str:
+        """根据标签和描述自动判断: 真人/2D/3D"""
+        tags = [t.get("name", "").lower() for t in item.get("tags", [])]
+        desc = item.get("description", "").lower()
+      
+        keywords_2d = ["动漫", "漫画", "二次元", "手绘", "2d"]
+        keywords_3d = ["3d", "cg", "建模", "三维"]
+      
+        for kw in keywords_2d:
+            if any(kw in t for t in tags) or kw in desc:
+                return "2d"
+        for kw in keywords_3d:
+            if any(kw in t for t in tags) or kw in desc:
+                return "3d"
+      
+        return "real"  # 默认真人
+
+    def _generate_sign(self, params: dict) -> str:
+        """生成请求签名（需逆向红果的签名算法）"""
+        sorted_str = "&".join(f"{k}={v}" for k, v in sorted(params.items()))
+        return hashlib.md5(sorted_str.encode()).hexdigest()
+```
+
+## 四、数据库 Schema（腾讯云 MySQL）
+
+```sql
+CREATE DATABASE manga_rank CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE manga_rank;
+
+-- 作品主表
+CREATE TABLE works (
+    id              INT AUTO_INCREMENT PRIMARY KEY,
+    source_id       VARCHAR(64) NOT NULL,
+    source_platform VARCHAR(20) DEFAULT 'hongguo',
+    title           VARCHAR(255) NOT NULL,
+    cover_url       TEXT,
+    category        ENUM('real', '2d', '3d') NOT NULL,
+    episode_count   INT DEFAULT 0,
+    update_status   VARCHAR(20) DEFAULT '连载中',
+    first_on_list   DATE NULL,
+    last_on_list    DATE NULL,
+    consecutive_days INT DEFAULT 0,
+    total_days      INT DEFAULT 0,
+    current_rank    INT NULL,
+    current_score   DECIMAL(10,2) DEFAULT 0,
+    created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_source (source_platform, source_id),
+    INDEX idx_category (category),
+    INDEX idx_rank (current_rank),
+    INDEX idx_score (current_score DESC)
+) ENGINE=InnoDB;
+
+-- 标签表
+CREATE TABLE tags (
+    id   INT AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(50) NOT NULL,
+    UNIQUE KEY uk_name (name)
+) ENGINE=InnoDB;
+
+-- 作品-标签关联
+CREATE TABLE work_tags (
+    work_id INT NOT NULL,
+    tag_id  INT NOT NULL,
+    PRIMARY KEY (work_id, tag_id),
+    FOREIGN KEY (work_id) REFERENCES works(id),
+    FOREIGN KEY (tag_id) REFERENCES tags(id)
+) ENGINE=InnoDB;
+
+-- 每日快照（核心数据，用于趋势分析）
+CREATE TABLE daily_snapshots (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+    work_id       INT NOT NULL,
+    snapshot_date DATE NOT NULL,
+    rank_position INT,
+    score         DECIMAL(10,2),
+    play_count    BIGINT DEFAULT 0,
+    like_count    BIGINT DEFAULT 0,
+    play_delta    BIGINT DEFAULT 0,   -- 当日新增播放
+    like_delta    BIGINT DEFAULT 0,   -- 当日新增点赞
+    UNIQUE KEY uk_work_date (work_id, snapshot_date),
+    FOREIGN KEY (work_id) REFERENCES works(id),
+    INDEX idx_date (snapshot_date),
+    INDEX idx_rank (snapshot_date, rank_position)
+) ENGINE=InnoDB;
+
+-- 榜单历史（每天生成一份完整榜单快照）
+CREATE TABLE rank_history (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+    rank_date     DATE NOT NULL,
+    category      ENUM('all', 'real', '2d', '3d') NOT NULL,
+    rank_position INT NOT NULL,
+    work_id       INT NOT NULL,
+    score         DECIMAL(10,2),
+    INDEX idx_date_cat (rank_date, category)
+) ENGINE=InnoDB;
+```
+
+## 五、榜单计算引擎
+
+```python
+# crawler/rank_engine.py
+from datetime import date, timedelta
+from db import get_connection
+
+class RankEngine:
+    """每日榜单重算"""
+
+    def recalculate(self, today: date = None):
+        today = today or date.today()
+        yesterday = today - timedelta(days=1)
+      
+        conn = get_connection()
+        cursor = conn.cursor(dictionary=True)
+      
+        # 1. 获取今日所有有数据的作品
+        cursor.execute("""
+            SELECT w.id, w.consecutive_days, w.total_days,
+                   s.play_count, s.like_count,
+                   s.play_delta, s.like_delta
+            FROM works w
+            JOIN daily_snapshots s ON s.work_id = w.id
+            WHERE s.snapshot_date = %s
+        """, (today,))
+      
+        works = cursor.fetchall()
+      
+        # 2. 计算每个作品的综合分
+        scored = []
+        for w in works:
+            score = self._calc_score(w, cursor, today)
+            scored.append((w['id'], score))
+      
+        # 3. 排序
+        scored.sort(key=lambda x: x[1], reverse=True)
+      
+        # 4. 更新排名 & 在榜天数
+        for rank, (work_id, score) in enumerate(scored, 1):
+            # 更新主表
+            cursor.execute("""
+                UPDATE works SET 
+                    current_rank = %s,
+                    current_score = %s,
+                    last_on_list = %s,
+                    consecutive_days = consecutive_days + 1,
+                    total_days = total_days + 1
+                WHERE id = %s
+            """, (rank, score, today, work_id))
+          
+            # 写入榜单历史
+            cursor.execute("""
+                INSERT INTO rank_history (rank_date, category, rank_position, work_id, score)
+                SELECT %s, category, %s, %s, %s FROM works WHERE id = %s
+            """, (today, rank, work_id, score, work_id))
+      
+        # 5. 今天没上榜的作品，重置连续天数
+        on_list_ids = [w[0] for w in scored]
+        if on_list_ids:
+            placeholders = ','.join(['%s'] * len(on_list_ids))
+            cursor.execute(f"""
+                UPDATE works SET consecutive_days = 0, current_rank = NULL
+                WHERE id NOT IN ({placeholders})
+            """, on_list_ids)
+      
+        conn.commit()
+        cursor.close()
+        conn.close()
+      
+        print(f"✅ 榜单重算完成: {len(scored)} 部作品上榜")
+
+    def _calc_score(self, work: dict, cursor, today: date) -> float:
+        """
+        综合评分算法:
+        - 播放热度 40%
+        - 互动率   25%
+        - 7日增长  20%
+        - 在榜稳定 15%
+        """
+        # 播放热度 (归一化)
+        play_score = min(work['play_delta'] / 500000, 1.0) * 40
+      
+        # 互动率
+        if work['play_count'] > 0:
+            engage_rate = work['like_count'] / work['play_count']
+            engage_score = min(engage_rate / 0.05, 1.0) * 25
+        else:
+            engage_score = 0
+      
+        # 7日增长率
+        cursor.execute("""
+            SELECT play_count FROM daily_snapshots
+            WHERE work_id = %s AND snapshot_date = %s
+        """, (work['id'], today - timedelta(days=7)))
+        row = cursor.fetchone()
+        if row and row['play_count'] > 0:
+            growth = (work['play_count'] - row['play_count']) / row['play_count']
+            growth_score = min(growth, 2.0) / 2.0 * 20
+        else:
+            growth_score = 10  # 新作品给中间分
+      
+        # 在榜稳定性
+        stability = min(work['consecutive_days'] / 30, 1.0) * 15
+      
+        return round(play_score + engage_score + growth_score + stability, 2)
+```
+
+## 六、腾讯云部署配置
+
+```yaml
+# deploy/serverless.yml (Serverless Framework)
+component: multi-scf
+name: manga-rank
+
+inputs:
+  region: ap-guangzhou
+
+  # 爬虫函数 - 定时触发
+  crawler:
+    src: ../crawler
+    handler: main.handler
+    runtime: Python3.9
+    memorySize: 256
+    timeout: 300
+    events:
+      - timer:
+          name: daily-crawl
+          parameters:
+            cronExpression: "0 0 2 * * * *"  # 每天凌晨2点
+            enable: true
+    environment:
+      variables:
+        DB_HOST: ${env:DB_HOST}
+        DB_USER: ${env:DB_USER}
+        DB_PASS: ${env:DB_PASS}
+        DB_NAME: manga_rank
+        COS_BUCKET: ${env:COS_BUCKET}
+
+  # API 函数
+  api:
+    src: ../backend
+    handler: index.handler
+    runtime: Nodejs16.13
+    memorySize: 128
+    timeout: 10
+    events:
+      - apigw:
+          parameters:
+            endpoints:
+              - path: /api/{proxy+}
+                method: ANY
+    environment:
+      variables:
+        DB_HOST: ${env:DB_HOST}
+        DB_USER: ${env:DB_USER}
+        DB_PASS: ${env:DB_PASS}
+```
+
+```yaml
+# deploy/cos-deploy.yml (前端静态部署)
+component: website
+name: manga-rank-web
+
+inputs:
+  src:
+    src: ../frontend
+    hook: npm run build
+    dist: ./out
+  region: ap-guangzhou
+  bucket: manga-rank-web
+  protocol: https
+  cdn:
+    area: mainland
+    autoRefresh: true
+    forceRedirect:
+      switch: on
+      redirectType: https
+      redirectStatusCode: 301
+```
+
+## 七、前端核心页面
+
+```tsx
+// frontend/app/page.tsx
+import { RankList } from '@/components/RankList'
+import { TrendPanel } from '@/components/TrendPanel'
+import { FilterBar } from '@/components/FilterBar'
+
+export default async function HomePage() {
+  return (
+    <div className="min-h-screen bg-[#0a0a0f] text-gray-100">
+      {/* 顶部导航 */}
+      <header className="sticky top-0 z-50 backdrop-blur-xl bg-[#0a0a0f]/80 border-b border-white/5">
+        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
+          <h1 className="text-xl font-bold bg-gradient-to-r from-blue-400 to-purple-400 bg-clip-text text-transparent">
+            漫剧榜单
+          </h1>
+          <input
+            type="search"
+            placeholder="搜索作品..."
+            className="w-64 px-4 py-2 rounded-lg bg-white/5 border border-white/10 
+                       text-sm placeholder:text-gray-500 focus:border-blue-500/50 
+                       focus:outline-none transition-colors"
+          />
+        </div>
+      </header>
+
+      {/* 筛选栏 */}
+      <FilterBar />
+
+      {/* 主内容区: 16:9 布局 */}
+      <main className="max-w-7xl mx-auto px-6 py-6 grid grid-cols-5 gap-6">
+        {/* 左侧主榜单 (3/5) */}
+        <section className="col-span-3">
+          <h2 className="text-lg font-semibold mb-4 flex items-center gap-2">
+            <span className="w-1 h-5 bg-gradient-to-b from-blue-500 to-purple-500 rounded-full" />
+            主榜单
+          </h2>
+          <RankList />
+        </section>
+
+        {/* 右侧趋势 (2/5) */}
+        <aside className="col-span-2">
+          <TrendPanel />
+        </aside>
+      </main>
+    </div>
+  )
+}
+```
+
+```tsx
+// frontend/components/FilterBar.tsx
+'use client'
+import { useState } from 'react'
+
+const CATEGORIES = [
+  { key: 'all', label: '全部', color: 'blue' },
+  { key: 'real', label: '真人', color: 'amber' },
+  { key: '2d', label: '2D', color: 'emerald' },
+  { key: '3d', label: '3D', color: 'purple' },
+]
+
+const POPULAR_TAGS = ['搞笑', '恋爱', '热血', '悬疑', '逆袭', '都市', '古风', '科幻']
+
+export function FilterBar() {
+  const [activeCategory, setActiveCategory] = useState('all')
+  const [activeTags, setActiveTags] = useState<string[]>([])
+
+  const toggleTag = (tag: string) => {
+    setActiveTags(prev =>
+      prev.includes(tag) ? prev.filter(t => t !== tag) : [...prev, tag]
+    )
+  }
+
+  return (
+    <div className="max-w-7xl mx-auto px-6 py-4 space-y-3">
+      {/* 分类切换 */}
+      <div className="flex items-center gap-2">
+        {CATEGORIES.map(cat => (
+          <button
+            key={cat.key}
+            onClick={() => setActiveCategory(cat.key)}
+            className={`px-4 py-1.5 rounded-full text-sm font-medium transition-all
+              ${activeCategory === cat.key
+                ? `bg-${cat.color}-500/20 text-${cat.color}-400 border border-${cat.color}-500/30`
+                : 'text-gray-400 hover:text-gray-200 border border-transparent'
+              }`}
+          >
+            {cat.label}
+          </button>
+        ))}
+      </div>
+
+      {/* 标签筛选 */}
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className="text-xs text-gray-500 mr-1">标签:</span>
+        {POPULAR_TAGS.map(tag => (
+          <button
+            key={tag}
+            onClick={() => toggleTag(tag)}
+            className={`px-3 py-1 rounded-md text-xs transition-all
+              ${activeTags.includes(tag)
+                ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
+                : 'bg-white/5 text-gray-400 border border-white/5 hover:border-white/20'
+              }`}
+          >
+            #{tag}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+```
+
+```tsx
+// frontend/components/TrendPanel.tsx
+'use client'
+
+export function TrendPanel() {
+  return (
+    <div className="space-y-6">
+      {/* 飙升榜 */}
+      <div className="rounded-xl bg-gray-900/50 border border-white/5 p-5">
+        <h3 className="text-sm font-semibold text-gray-300 mb-4 flex items-center gap-2">
+          <span className="text-orange-400">🔥</span> 飙升榜
+        </h3>
+        <div className="space-y-3">
+          {/* 飙升项 */}
+          <TrendItem rank={1} title="霸道总裁爱上我" growth={320} category="real" />
+          <TrendItem rank={2} title="斗破苍穹" growth={180} category="2d" />
+          <TrendItem rank={3} title="完美世界" growth={95} category="3d" />
+        </div>
+      </div>
+
+      {/* 7日趋势图 */}
+      <div className="rounded-xl bg-gray-900/50 border border-white/5 p-5">
+        <h3 className="text-sm font-semibold text-gray-300 mb-4 flex items-center gap-2">
+          <span className="text-blue-400">📊</span> 7日趋势
+        </h3>
+        <div className="h-48 flex items-end justify-between gap-1">
+          {/* 简易柱状图 */}
+          {[65, 72, 58, 80, 95, 88, 100].map((val, i) => (
+            <div key={i} className="flex-1 flex flex-col items-center gap-1">
+              <div
+                className="w-full rounded-t bg-gradient-to-t from-blue-600/60 to-purple-500/60 transition-all"
+                style={{ height: `${val}%` }}
+              />
+              <span className="text-[10px] text-gray-500">
+                {['一', '二', '三', '四', '五', '六', '日'][i]}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* 在榜最久 */}
+      <div className="rounded-xl bg-gray-900/50 border border-white/5 p-5">
+        <h3 className="text-sm font-semibold text-gray-300 mb-4 flex items-center gap-2">
+          <span className="text-green-400">⏱</span> 在榜最久
+        </h3>
+        <div className="space-y-2">
+          <LongestItem title="一念永恒" days={127} category="2d" />
+          <LongestItem title="赘婿当道" days={89} category="real" />
+          <LongestItem title="万界独尊" days={73} category="3d" />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function TrendItem({ rank, title, growth, category }: {
+  rank: number; title: string; growth: number; category: string
+}) {
+  const catColors = { real: 'amber', '2d': 'emerald', '3d': 'purple' }
+  const color = catColors[category as keyof typeof catColors] || 'blue'
+
+  return (
+    <div className="flex items-center gap-3">
+      <span className="text-sm font-bold text-gray-500 w-5">{rank}</span>
+      <span className={`text-[10px] px-1.5 py-0.5 rounded bg-${color}-500/20 text-${color}-400`}>
+        {category === 'real' ? '真人' : category.toUpperCase()}
+      </span>
+      <span className="text-sm text-gray-200 flex-1 truncate">{title}</span>
+      <span className="text-xs text-green-400 font-medium">↑{growth}%</span>
+    </div>
+  )
+}
+
+function LongestItem({ title, days, category }: {
+  title: string; days: number; category: string
+}) {
+  return (
+    <div className="flex items-center justify-between">
+      <span className="text-sm text-gray-300">{title}</span>
+      <span className="text-xs text-blue-400 font-mono">{days}天</span>
+    </div>
+  )
+}
+```
+
+## 八、腾讯云资源清单 & 成本估算
+
+| 资源 | 规格 | 月费用 |
+|------|------|--------|
+| 云函数 SCF (爬虫) | 每天1次，256MB，5分钟 | ≈ 免费额度内 |
+| 云函数 SCF (API) | 按调用量 | ≈ ¥5-20 |
+| TDSQL-C MySQL | 1核1G Serverless | ≈ ¥30-50 |
+| COS 对象存储 | 10GB 封面图 | ≈ ¥2 |
+| CDN | 国内加速 | ≈ ¥10-30 |
+| **合计** | | **¥50-100/月** |
+
+## 九、自动化流水线
+
+```
+每日凌晨 2:00
+    │
+    ▼
+┌─────────────────┐
+│ 腾讯云定时触发器  │
+└────────┬────────┘
+         │
+         ▼
+┌─────────────────┐     ┌──────────────┐
+│ 爬虫 SCF 函数    │────▶│ 红果API/页面  │
+└────────┬────────┘     └──────────────┘
+         │ 数据入库
+         ▼
+┌─────────────────┐
+│ TDSQL-C 数据库   │
+└────────┬────────┘
+         │ 触发榜单重算
+         ▼
+┌─────────────────┐
+│ 排名引擎计算     │
+│ 更新 works 表    │
+│ 写入 rank_history│
+└────────┬────────┘
+         │
+         ▼
+┌─────────────────┐
+│ 前端 CDN 自动    │
+│ 读取最新 API     │
+└─────────────────┘
+```

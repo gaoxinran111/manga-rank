@@ -1,0 +1,397 @@
+接口地址： https://www.52api.cn/api/hg_new 
+
+返回格式： application/json
+
+请求方式： HTTPGETPOST/JSON
+
+请求示例： https://www.52api.cn/api/hg_new?key=你的密钥&keyword=穿越
+
+请求HEADER：
+名称	值
+Content-Type	application/x-www-form-urlencoded;charset:utf-8;
+请求参数说明：
+名称	必填	类型	示例值	说明
+key	是	string	35kj5jnlj53453kl5j43nj5	接口密钥,在控制台->密钥管理查看
+type	是	string	search	
+操作类型，可选值：search(综合搜索)、mj_search(搜索漫剧)、movie(搜索影视)、detail(解析短剧详情)、video(取指定分集播放链接)
+
+keyword
+
+是	string	穿越
+           	执行搜索短剧操作和搜索漫剧时需传入此值用于搜索关键词
+id
+
+否	string	无
+           	执行解析短剧详情操作时需传入此值用于解析该剧的详细信息，可通过搜索短剧操作获取到该值
+video_id
+
+否	string	无
+           	执行取指定分集播放链接操作时需传入此值用于解析该分集的播放链接，可通过解析短剧详情操作获取指定分集的播放链接信息
+page
+
+否	string	无
+           	执行搜索短剧和搜索漫剧操作时需传入此值用于结果分页效果，搜索结果不会返回总结果数与总分页数，可循环一直往后加分页数一直到取不到内容为止
+返回参数说明：
+名称	类型	说明
+code	int	状态码
+msg	string	状态信息
+data	string	请求结果数据集
+debug	string/array	调试数据
+exec_time	float	执行耗时
+user_ip	string	客户端IP
+
+
+
+错误码	类型	说明
+403	int	没有权限
+400	int	参数传递不正确
+500	int	服务器内部错误
+
+<?php
+/**
+ * API请求DEMO
+ * 
+ * 本demo支持常见的HTTP请求方法(GET/POST/PUT/DELETE等)
+ */
+
+ //基本配置
+$api_key = 'rLhq0LcwckKZeZhGyQANHFwQVY';
+$secret_key = '4ab66cb1266cc6ea9f821508f446d090';
+
+// API请求示例：
+try {
+    $client = new ApiClient($api_key, $secret_key);
+    $client->setTimeout(10);
+    $client->setVerifySSL(false); // 关闭SSL验证
+
+    // GET请求示例
+    echo "=== 开始GET请求 ===\n";
+    $response = $client->get('https://www.52api.cn/api/hg_new', [
+        'key' => $api_key,
+        'key2' => '其他参数'
+    ]);
+    print_r($response);
+    //print_r($client->getLastRequestInfo());
+    /* 
+    // POST表单示例
+    echo "\n=== 开始POST请求 ===\n";
+    $response = $client->post('接口地址', [
+        'key' => $api_key,
+        'key2' => '其他参数'
+    ]);
+    print_r($response);
+    print_r($client->getLastRequestInfo());
+
+    // POST JSON示例
+    echo "\n=== 开始POST JSON请求 ===\n";
+    $response = $client->postJson('接口地址', [
+        'key' => $api_key,
+        'key2' => '其他参数'
+    ]);
+    print_r($response);
+    print_r($client->getLastRequestInfo());
+     */
+} catch (ApiClientException $e) {
+    echo "API请求错误: " . $e->getMessage();
+    if ($e->getCode() > 0) {
+        echo " (HTTP状态码: " . $e->getCode() . ")";
+    }
+    print_r($client->getLastRequestInfo() ?? []);
+}
+
+/**
+ * API客户端类
+ * 
+ * 提供了一个简单的HTTP API客户端实现,支持常见的HTTP请求方法(GET/POST/PUT/DELETE等)
+ * 具有以下主要功能:
+ * - 支持 API 密钥和签名认证
+ * - 可配置请求超时和SSL验证
+ * - 支持自定义请求头
+ * - 支持表单和JSON格式的请求体
+ * - 自动解析响应结果
+ * - 提供详细的请求信息记录
+ * 
+ * 使用示例:
+ * ```
+ * $client = new ApiClient('https://api.example.com', 'api_key', 'secret_key');
+ * $response = $client->get('/users', ['page' => 1]);
+ * ```
+ * 
+ * @throws ApiClientException 当API请求失败时抛出异常
+ */
+class ApiClient
+{
+    private $apiKey;
+    private $secretKey;
+    private $timeout = 30;
+    private $verifySSL = true;
+    private $lastRequestInfo = [];
+    private $defaultHeaders = [];
+
+    /**
+     * 构造函数
+     * 
+     * @param string $apiKey  API密钥（可选）
+     * @param string $secretKey 签名密钥（可选）
+     */
+    public function __construct(string $apiKey = '', string $secretKey = '')
+    {
+        $this->apiKey = $apiKey;
+        $this->secretKey = $secretKey;
+    }
+
+    /**
+     * 设置请求超时时间（秒）
+     */
+    public function setTimeout(int $seconds): self
+    {
+        $this->timeout = $seconds;
+        return $this;
+    }
+
+    /**
+     * 设置是否验证SSL证书
+     */
+    public function setVerifySSL(bool $verify): self
+    {
+        $this->verifySSL = $verify;
+        return $this;
+    }
+
+    /**
+     * 添加默认请求头
+     */
+    public function addDefaultHeader(string $name, string $value): self
+    {
+        $this->defaultHeaders[$name] = $value;
+        return $this;
+    }
+
+    /**
+     * 发送GET请求
+     * 
+     * @param string $endpoint 接口端点
+     * @param array  $query    查询参数
+     * @param array  $headers  额外请求头
+     */
+    public function get(string $endpoint, array $query = [], array $headers = []): array
+    {
+        return $this->request('GET', $endpoint, [
+            'query' => $query,
+            'headers' => $headers
+        ]);
+    }
+
+    /**
+     * 发送POST请求（表单格式）
+     * 
+     * @param string $endpoint 接口端点
+     * @param array  $data     POST数据
+     * @param array  $headers  额外请求头
+     */
+    public function post(string $endpoint, array $data = [], array $headers = []): array
+    {
+        return $this->request('POST', $endpoint, [
+            'form_data' => $data,
+            'headers' => $headers
+        ]);
+    }
+
+    /**
+     * 发送POST请求（JSON格式）
+     * 
+     * @param string $endpoint 接口端点
+     * @param array  $data     POST数据
+     * @param array  $headers  额外请求头
+     */
+    public function postJson(string $endpoint, array $data = [], array $headers = []): array
+    {
+        return $this->request('POST', $endpoint, [
+            'json' => $data,
+            'headers' => array_merge(['Content-Type' => 'application/json'], $headers)
+        ]);
+    }
+
+    /**
+     * 发送PUT请求
+     */
+    public function put(string $endpoint, array $data = [], array $headers = []): array
+    {
+        return $this->request('PUT', $endpoint, [
+            'json' => $data,
+            'headers' => $headers
+        ]);
+    }
+
+    /**
+     * 发送DELETE请求
+     */
+    public function delete(string $endpoint, array $data = [], array $headers = []): array
+    {
+        return $this->request('DELETE', $endpoint, [
+            'json' => $data,
+            'headers' => $headers
+        ]);
+    }
+
+    /**
+     * 获取最后一次请求的详细信息
+     */
+    public function getLastRequestInfo(): array
+    {
+        return $this->lastRequestInfo;
+    }
+
+    /**
+     * 基础请求方法
+     */
+    private function request(string $method, string $endpoint, array $options = []): array
+    {
+        // 初始化cURL
+        $ch = curl_init();
+        $url = ltrim($endpoint, '/');
+
+        // 准备请求头
+        $headers = $this->prepareHeaders($options['headers'] ?? []);
+
+        // 处理查询参数
+        if (!empty($options['query'])) {
+            $url .= '?' . http_build_query($options['query']);
+        }
+
+        // 处理请求体
+        $postData = null;
+        if (isset($options['form_data'])) {
+            $postData = http_build_query($options['form_data']);
+            $headers[] = 'Content-Type: application/x-www-form-urlencoded';
+        } elseif (isset($options['json'])) {
+            $postData = json_encode($options['json']);
+            $headers[] = 'Content-Type: application/json';
+        }
+
+        // 设置cURL选项
+        curl_setopt_array($ch, [
+            CURLOPT_URL => $url,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CUSTOMREQUEST => $method,
+            CURLOPT_HTTPHEADER => $headers,
+            CURLOPT_TIMEOUT => $this->timeout,
+            CURLOPT_SSL_VERIFYPEER => $this->verifySSL,
+            CURLOPT_SSL_VERIFYHOST => $this->verifySSL,
+            CURLOPT_HEADER => true,
+        ]);
+
+        if ($method !== 'GET' && $postData !== null) {
+            curl_setopt($ch, CURLOPT_POSTFIELDS, $postData);
+        }
+
+        // 执行请求
+        $response = curl_exec($ch);
+        $error = curl_error($ch);
+        $info = $this->lastRequestInfo = curl_getinfo($ch);
+        curl_close($ch);
+
+        // 处理错误
+        if ($error) {
+            throw new ApiClientException("cURL请求失败: " . $error);
+        }
+
+        // 分离响应头和响应体
+        $headerSize = $info['header_size'];
+        $responseHeaders = substr($response, 0, $headerSize);
+        $responseBody = substr($response, $headerSize);
+
+        // 解析响应
+        $result = json_decode($responseBody, true) ?? $responseBody;
+
+        // 检查HTTP状态码
+        if ($info['http_code'] >= 400) {
+            $errorMsg = is_array($result) ? ($result['message'] ?? $responseBody) : $responseBody;
+            throw new ApiClientException("API请求失败: " . $errorMsg, $info['http_code']);
+        }
+
+        return [
+            'status' => $info['http_code'],
+            'headers' => $this->parseHeaders($responseHeaders),
+            'data' => $result
+        ];
+    }
+
+    /**
+     * 准备请求头（自动添加签名）
+     */
+    private function prepareHeaders(array $headers): array
+    {
+        // 合并默认头
+        $headers = array_merge($this->defaultHeaders, $headers);
+
+        // 添加签名头
+        if ($this->apiKey && $this->secretKey) {
+            $timestamp = time();
+            $signString = "key={$this->apiKey}&timestamp={$timestamp}";
+            $signature = hash_hmac('sha256', $signString, $this->secretKey);
+
+            $headers['X-Api-Key'] = $this->apiKey;
+            $headers['X-Api-Timestamp'] = $timestamp;
+            $headers['X-Api-Sign'] = $signature;
+        }
+
+        // 转换为cURL格式
+        $curlHeaders = [];
+        foreach ($headers as $name => $value) {
+            $curlHeaders[] = "$name: $value";
+        }
+
+        return $curlHeaders;
+    }
+
+    /**
+     * 解析响应头
+     */
+    private function parseHeaders(string $headers): array
+    {
+        $parsed = [];
+        foreach (explode("\r\n", $headers) as $i => $line) {
+            if ($i === 0) {
+                $parsed['HTTP_CODE'] = $line;
+            } else {
+                $parts = explode(': ', $line, 2);
+                if (count($parts) === 2) {
+                    $parsed[$parts[0]] = $parts[1];
+                }
+            }
+        }
+        return $parsed;
+    }
+}
+
+class ApiClientException extends \Exception
+{
+    // 自定义异常类
+}
+
+
+
+
+本工具支持 API 接口的实时请求测试，实时返回接口响应结果，助力开发者快速排查接口问题。
+⚠️ 本工具为真实请求，将消耗额度 / 产生计费，请勿填写私密信息。
+⚠️ 本页面工具将自动添加请求头，无需手动添加。
+
+POST
+https://www.52api.cn/api/hg_new
+ 使用JSON格式提交
+请求参数
+参数名	参数值	操作
+key
+rLhq0LcwckKZeZhGyQANHFwQVY
+type
+操作类型
+keyword
+搜索关键词
+id
+短剧ID
+video_id
+短剧分集ID
+page
+搜索结果分页数
+

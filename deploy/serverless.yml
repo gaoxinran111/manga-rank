@@ -1,0 +1,61 @@
+component: multi-scf
+name: manga-rank
+app: manga-rank
+
+inputs:
+  region: ap-guangzhou
+
+  # ---------- 爬虫 SCF：每日 02:00 触发 ----------
+  crawler:
+    src: ../crawler
+    handler: main.handler
+    runtime: Python3.9
+    memorySize: 256
+    timeout: 300
+    events:
+      - timer:
+          name: daily-crawl
+          parameters:
+            cronExpression: "0 0 2 * * * *"
+            enable: true
+    environment:
+      variables:
+        DB_HOST: ${env:DB_HOST}
+        DB_PORT: ${env:DB_PORT}
+        DB_USER: ${env:DB_USER}
+        DB_PASS: ${env:DB_PASS}
+        DB_NAME: ${env:DB_NAME}
+        HONGGUO_BASE_URL: ${env:HONGGUO_BASE_URL}
+
+  # ---------- API SCF：API 网关 ANY ----------
+  api:
+    src:
+      src: ../backend
+      hook: npm install && npm run build
+      include:
+        - dist/**
+        - node_modules/**
+        - package.json
+      exclude:
+        - .cover-cache/**
+        - "*.log"
+        - __pycache__/**
+        - .vscode/**
+        - .idea/**
+    handler: dist/index.handler
+    runtime: Nodejs18.15
+    memorySize: 256
+    timeout: 10
+    events:
+      - apigw:
+          parameters:
+            endpoints:
+              - path: /api/{proxy+}
+                method: ANY
+    environment:
+      variables:
+        DB_HOST: ${env:DB_HOST}
+        DB_PORT: ${env:DB_PORT}
+        DB_USER: ${env:DB_USER}
+        DB_PASS: ${env:DB_PASS}
+        DB_NAME: ${env:DB_NAME}
